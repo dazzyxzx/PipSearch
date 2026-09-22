@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Meu provedor OSINT (exemplo)",
+    "types": ["Pessoa", "Telefone", "Organização"],
+    "url": "https://api.seu-provedor.exemplo/v1/buscar?consulta={q}",
+    "headers": { "Authorization": "Bearer ${MEU_PROVEDOR_TOKEN}" },
+    "pick": "data.resultados",
+    "reliability": "Média"
+  }
+]
