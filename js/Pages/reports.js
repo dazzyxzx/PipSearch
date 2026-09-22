@@ -1,0 +1,28 @@
+import { mountPage, esc, toast } from '../ui.js';
+import { api, can } from '../auth.js';
+import { buildEvents } from '../events.js';
+const CL = { fact: ['Fato confirmado', 'ok'], hint: ['Indício', 'warn'], hyp: ['Hipótese', ''], unv: ['Informação não verificada', 'err'] };
+const FIELDS = [['summary', 'Resumo executivo'], ['method', 'Metodologia'], ['limits', 'Limitações e níveis de confiança'], ['conclusion', 'Conclusão'], ['review', 'Revisão']];
+mountPage({ active: 'reports.html', title: 'Relatórios', perm: 'investigation:read', async render(el, user) {
+  const write = can(user.role, 'investigation:write'), invs = await api('/investigations'), all = await api('/evidences');
+  if (!invs.length) { el.innerHTML = '<h1>Relatórios</h1><p class="empty">Crie uma investigação para gerar relatórios.</p>'; return; }
+  el.innerHTML = `<div class="row noprint"><label>Investigação<select id="iv">${invs.map(i => `<option value="${esc(i.id)}">${esc(i.id)} · ${esc(i.name)}</option>`).join('')}</select></label><button class="btn" id="pr">Imprimir</button><button class="btn ghost" id="pdf">Salvar como PDF</button><button class="btn ghost" id="js">Exportar JSON</button></div><div id="rp"></div>`;
+  const $ = s => el.querySelector(s); let cur;
+  const draw = () => { const inv = invs.find(i => i.id === $('#iv').value), evs = all.filter(e => e.inv === inv.id), r = inv.report || {}, g = inv.graph || { nodes: [], edges: [] }, ev = buildEvents([inv], evs);
+    const lab = id => (g.nodes.find(n => n.id === id) || {}).label || id.replace(/^\w+:/, '');
+    const f = [...evs.filter(e => e.status === 'Validada').map(e => ({ c: 'fact', t: `Evidência validada ${e.id}: ${e.name}` })), ...evs.filter(e => e.status === 'Pendente').map(e => ({ c: 'hint', t: `Evidência ${e.id} aguardando validação: ${e.name}` })), ...g.edges.map(e => ({ c: e.confirmed ? 'fact' : 'hyp', t: `${lab(e.from)} — ${e.label} — ${lab(e.to)}` })), ...evs.filter(e => e.status === 'Rejeitada').map(e => ({ c: 'unv', t: `Evidência ${e.id} rejeitada na validação: ${e.name}` }))];
+    const src = [...new Set(evs.map(e => e.origin + (e.url ? ` (${e.url})` : '')))], sec = (h, b) => `<section class="card" style="margin-bottom:14px"><h2>${h}</h2>${b}</section>`;
+    cur = { investigacao: { id: inv.id, nome: inv.name, tipo: inv.type, sensibilidade: inv.sensitivity, responsavel: inv.owner }, relatorio: r, descobertas: f.map(x => ({ classificacao: CL[x.c][0], texto: x.t })), fontes: src, evidencias: evs.map(e => ({ id: e.id, nome: e.name, hash: e.hash, status: e.status, coleta: e.collected })), linhaDoTempo: ev, grafo: g };
+    $('#rp').innerHTML = `<h1>Relatório · ${esc(inv.id)} · ${esc(inv.name)}</h1><p class="crumb">Gerado em ${new Date().toISOString().slice(0, 10)} por ${esc(user.name)}</p>
+    ${sec('Resumo executivo', field('summary', r, inv.objective || inv.description))}${sec('Escopo', `<p>Tipo: ${esc(inv.type)} · Sensibilidade: ${esc(inv.sensitivity)} · Período: ${esc(inv.start)}${inv.due ? ' a ' + esc(inv.due) : ''} · Responsável: ${esc(inv.owner)}</p>`)}${sec('Metodologia', field('method', r))}
+    ${sec('Fontes utilizadas', src.length ? `<ul>${src.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : '<p class="crumb">Nenhuma fonte registrada.</p>')}
+    ${sec('Descobertas', f.length ? `<div class="scroll"><table><thead><tr><th>Classificação</th><th>Descoberta</th></tr></thead><tbody>${f.map(x => `<tr><td><span class="badge ${CL[x.c][1]}">${CL[x.c][0]}</span></td><td style="white-space:normal">${esc(x.t)}</td></tr>`).join('')}</tbody></table></div><p class="crumb">Hipóteses e informações não verificadas não são fatos.</p>` : '<p class="crumb">Nenhuma descoberta registrada.</p>')}
+    ${sec('Linha do tempo', `<ul>${[...ev].reverse().map(e => `<li>${esc(e.date)}: ${esc(e.title)}</li>`).join('')}</ul>`)}${sec('Grafo de relacionamentos', `<p>${g.nodes.length} entidade(s) e ${g.edges.length} conexão(ões) adicionadas manualmente. <a class="noprint" href="graph.html?id=${encodeURIComponent(inv.id)}">Abrir o grafo</a></p>`)}
+    ${sec('Evidências', evs.length ? `<ul>${evs.map(e => `<li>${esc(e.id)}: ${esc(e.name)} · ${esc(e.status)} · <code style="word-break:break-all">${esc(e.hash)}</code></li>`).join('')}</ul>` : '<p class="crumb">Nenhuma evidência.</p>')}
+    ${sec('Limitações e níveis de confiança', field('limits', r))}${sec('Conclusão', field('conclusion', r))}${sec('Revisão', field('review', r))}${write ? '<p class="noprint"><button class="btn" id="sv">Salvar relatório</button></p>' : ''}`;
+    $('#sv')?.addEventListener('click', () => { const rep = Object.fromEntries(FIELDS.map(([k]) => [k, el.querySelector(`[data-f="${k}"]`).value])); api('/investigations/' + inv.id, { method: 'PATCH', body: { report: rep } }).then(x => { inv.report = x.report; toast('Relatório salvo.'); }).catch(e => toast(e.message, 'err')); }); };
+  const field = (k, r, dflt = '') => write ? `<textarea data-f="${k}" maxlength="3000" aria-label="${FIELDS.find(x => x[0] === k)[1]}">${esc(r[k] ?? dflt)}</textarea>` : `<p>${esc(r[k] ?? dflt) || '—'}</p>`;
+  $('#iv').onchange = draw; $('#pr').onclick = () => print(); $('#pdf').onclick = () => { toast('Na janela de impressão, escolha "Salvar como PDF".'); setTimeout(print, 500); };
+  $('#js').onclick = () => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(cur, null, 2)], { type: 'application/json' })), download: `relatorio-${cur.investigacao.id}.json` }); a.click(); URL.revokeObjectURL(a.href); };
+  const q = new URLSearchParams(location.search).get('id'); if (q && invs.some(i => i.id === q)) $('#iv').value = q; draw();
+} });
